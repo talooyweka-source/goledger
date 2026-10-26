@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 
 	"github.com/talooyweka-source/goledger/internal/api/routes"
@@ -17,74 +18,89 @@ import (
 )
 
 func main() {
-	// 1. Load environment variables from .env file
-	// This allows us to configure the app without changing code
+	// Load environment variables from the .env file.
 	if err := godotenv.Load(); err != nil {
-		log.Println("⚠️  No .env file found, using environment variables")
+		log.Println("No .env file found; using environment variables")
 	}
 
-	// 2. Connect to the database
-	// This establishes a connection to PostgreSQL
+	// Fail fast on missing security configuration instead of at first login.
+	if os.Getenv("JWT_SECRET") == "" {
+		log.Fatal("JWT_SECRET must be set")
+	}
+
+	// Default to Gin's release mode unless the operator asks for debug output.
+	if os.Getenv("GIN_MODE") == "" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
+	// Establish a database connection.
 	if err := database.Connect(); err != nil {
-		log.Fatalf("❌ Failed to connect to database: %v", err)
+		log.Fatalf("Failed to connect to database: %v", err)
 	}
 
-	// 3. Run database migrations
-	// This creates/updates database tables based on our models
+	// Apply database schema migrations.
 	if err := database.Migrate(
 		&models.User{},
 		&models.Account{},
 		&models.Transaction{},
 		&models.Entry{},
 	); err != nil {
-		log.Fatalf("❌ Failed to migrate database: %v", err)
+		log.Fatalf("Failed to migrate database: %v", err)
 	}
 
-	// 4. Setup the HTTP router with all routes
+	// Register HTTP routes and middleware.
 	router := routes.SetupRouter(database.DB)
 
-	// 5. Configure the HTTP server
+	// Configure the HTTP server.
 	port := os.Getenv("SERVER_PORT")
 	if port == "" {
-		port = "8080" // Default port
+		port = "8080"
 	}
 
 	server := &http.Server{
 		Addr:         ":" + port,
 		Handler:      router,
-		ReadTimeout:  15 * time.Second,  // Maximum time to read request
-		WriteTimeout: 15 * time.Second,  // Maximum time to write response
-		IdleTimeout:  60 * time.Second,  // Maximum time to keep idle connections
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  60 * time.Second,
 	}
 
-	// 6. Start the server in a goroutine
-	// This allows us to handle graceful shutdown
+	// Start the HTTP server in a separate goroutine.
 	go func() {
-		log.Printf("🚀 Goledger server starting on http://localhost:%s", port)
-		log.Printf("📊 Health check: http://localhost:%s/health", port)
-		log.Printf("📝 API version: v1")
-		log.Printf("🔐 Auth required for protected endpoints")
+		log.Printf("GoLedger server starting on port %s", port)
+		log.Printf("Health check endpoint: http://localhost:%s/health", port)
+		log.Println("API version: v1")
+		log.Println("Protected endpoints require authentication")
 
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("❌ Failed to start server: %v", err)
+		if err := server.ListenAndServe(); err != nil &&
+			err != http.ErrServerClosed {
+			log.Printf("Failed to start server: %v", err)
 		}
 	}()
 
-	// 7. Graceful shutdown
-	// Wait for interrupt signal (Ctrl+C or SIGTERM)
+	// Wait for an interrupt or termination signal.
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(quit)
+
 	<-quit
 
-	log.Println("🔄 Shutting down server...")
+	log.Println("Shutting down server")
 
-	// Give the server up to 10 seconds to finish existing requests
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Allow active requests up to 10 seconds to complete.
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		10*time.Second,
+	)
 	defer cancel()
 
 	if err := server.Shutdown(ctx); err != nil {
-		log.Fatalf("❌ Server forced to shutdown: %v", err)
+		log.Printf("Graceful shutdown failed: %v", err)
+
+		if closeErr := server.Close(); closeErr != nil {
+			log.Printf("Failed to close server: %v", closeErr)
+		}
 	}
 
-	log.Println("✅ Server exited gracefully")
+	log.Println("Server shutdown complete")
 }
