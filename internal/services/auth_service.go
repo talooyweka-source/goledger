@@ -3,6 +3,8 @@ package services
 import (
 	"errors"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -28,6 +30,20 @@ func NewAuthService(db *gorm.DB) *AuthService {
 // 1. Hash the user's password using bcrypt
 // 2. Save the user to the database
 func (s *AuthService) Register(user *models.User) error {
+	// Emails are stored lower-case so the address is unique regardless of casing.
+	user.Email = normalizeEmail(user.Email)
+
+	// Fail early with a clear conflict instead of a database constraint error.
+	var existing int64
+	if err := s.db.Model(&models.User{}).
+		Where("email = ?", user.Email).
+		Count(&existing).Error; err != nil {
+		return err
+	}
+	if existing > 0 {
+		return ErrEmailTaken
+	}
+
 	// Hash the password with bcrypt
 	// bcrypt.DefaultCost = 10 (good balance between security and performance)
 	hashedPassword, err := bcrypt.GenerateFromPassword(
@@ -37,13 +53,25 @@ func (s *AuthService) Register(user *models.User) error {
 	if err != nil {
 		return err
 	}
-	
+
 	// Replace plaintext password with hashed version
 	user.Password = string(hashedPassword)
 
-	// Create the user in database
-	// GORM will automatically generate a UUID for the ID field
-	return s.db.Create(user).Error
+	// Create the user in database. A concurrent registration can still hit the
+	// unique index, so map that to the same conflict error.
+	if err := s.db.Create(user).Error; err != nil {
+		if isUniqueViolation(err) {
+			return ErrEmailTaken
+		}
+		return err
+	}
+
+	return nil
+}
+
+// normalizeEmail lower-cases and trims an address for storage and lookup.
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
 }
 
 // Login authenticates a user and returns a JWT token
@@ -57,7 +85,7 @@ func (s *AuthService) Login(email, password string) (string, error) {
 	// Find user by email
 	// .Where("email = ?", email) - ? is a placeholder for the email value
 	// .First(&user) - gets the first matching record
-	if err := s.db.Where("email = ?", email).First(&user).Error; err != nil {
+	if err := s.db.Where("email = ?", normalizeEmail(email)).First(&user).Error; err != nil {
 		// Check if error is "record not found"
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", errors.New("invalid email or password")
@@ -95,19 +123,23 @@ func (s *AuthService) generateJWT(user models.User) (string, error) {
 
 	// Get expiry hours from environment (default to 24)
 	expiryHours := 24
-	if hours := os.Getenv("JWT_EXPIRY_HOURS"); hours != "" {
-		// Could parse custom hours here
+	if raw := os.Getenv("JWT_EXPIRY_HOURS"); raw != "" {
+		hours, err := strconv.Atoi(raw)
+		if err != nil || hours <= 0 {
+			return "", errors.New("JWT_EXPIRY_HOURS must be a positive integer")
+		}
+		expiryHours = hours
 	}
 
 	// Create the JWT claims
 	// Claims are the data stored in the token
 	claims := jwt.MapClaims{
-		"user_id": user.ID,                                    // User identifier
-		"email":   user.Email,                                 // User email
-		"name":    user.Name,                                  // User name
+		"user_id": user.ID,                                                       // User identifier
+		"email":   user.Email,                                                    // User email
+		"name":    user.Name,                                                     // User name
 		"exp":     time.Now().Add(time.Duration(expiryHours) * time.Hour).Unix(), // Expiration time
-		"iat":     time.Now().Unix(),                         // Issued at time
-		"iss":     "goledger",                                // Issuer
+		"iat":     time.Now().Unix(),                                             // Issued at time
+		"iss":     "goledger",                                                    // Issuer
 	}
 
 	// Create the token with claims
