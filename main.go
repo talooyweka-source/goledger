@@ -1,9 +1,9 @@
 package main
 
 import (
-	"encoding/json" 
-	"fmt"           
-	"net/http"      
+	"encoding/json"
+	"fmt"
+	"net/http"
 )
 
 type Account struct {
@@ -20,9 +20,9 @@ func main() {
 	}
 
 	http.HandleFunc("/api/accounts", func(w http.ResponseWriter, r *http.Request) {
-		
+
 		w.Header().Set("Content-Type", "application/json")
-		
+
 		json.NewEncoder(w).Encode(chartOfAccounts)
 	})
 
