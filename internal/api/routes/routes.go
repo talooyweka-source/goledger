@@ -1,12 +1,17 @@
 package routes
 
 import (
+	"io/fs"
+	"net/http"
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
 	"github.com/talooyweka-source/goledger/internal/api/handlers"
 	"github.com/talooyweka-source/goledger/internal/api/middleware"
 	"github.com/talooyweka-source/goledger/internal/services"
+	"github.com/talooyweka-source/goledger/web"
 )
 
 // SetupRouter configures all routes for the application
@@ -15,16 +20,48 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 	// Create a new Gin router with default middleware (logger, recovery)
 	router := gin.Default()
 
-	// Add CORS middleware globally
+	// Add CORS and browser hardening middleware globally
 	router.Use(middleware.CORSMiddleware())
+	router.Use(middleware.SecurityHeaders())
+	router.Use(middleware.BodyLimit(1 << 20))
 
 	// Initialize services (dependency injection)
 	authService := services.NewAuthService(db)
 	accountService := services.NewAccountService(db)
+	transactionService := services.NewTransactionService(db)
+	reportService := services.NewReportService(db)
 
 	// Initialize handlers
 	authHandler := handlers.NewAuthHandler(authService)
 	accountHandler := handlers.NewAccountHandler(accountService)
+	transactionHandler := handlers.NewTransactionHandler(transactionService)
+	reportHandler := handlers.NewReportHandler(reportService)
+
+	// Serve the embedded single-page frontend.
+	staticContent := web.FS()
+	staticServer := http.FileServer(http.FS(staticContent))
+
+	router.GET("/", func(c *gin.Context) {
+		serveIndex(c, staticContent)
+	})
+
+	router.GET("/static/*filepath", func(c *gin.Context) {
+		c.Header("Cache-Control", "public, max-age=3600")
+		c.Request.URL.Path = strings.TrimPrefix(c.Request.URL.Path, "/static")
+		staticServer.ServeHTTP(c.Writer, c.Request)
+	})
+
+	// Unknown frontend paths fall back to the app shell; unknown API paths stay JSON.
+	router.NoRoute(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			c.JSON(http.StatusNotFound, gin.H{
+				"error": "Not found",
+			})
+			return
+		}
+
+		serveIndex(c, staticContent)
+	})
 
 	// Health check endpoint (useful for monitoring)
 	// GET /health
@@ -60,9 +97,39 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 				accounts.GET("/", accountHandler.GetUserAccounts)
 				accounts.GET("/:id", accountHandler.GetAccount)
 				accounts.GET("/:id/balance", accountHandler.GetAccountBalance)
+				accounts.PUT("/:id", accountHandler.Update)
+				accounts.DELETE("/:id", accountHandler.Delete)
+			}
+
+			// Transaction routes
+			transactions := protected.Group("/transactions")
+			{
+				transactions.POST("/", transactionHandler.Create)
+				transactions.GET("/", transactionHandler.GetUserTransactions)
+				transactions.GET("/:id", transactionHandler.GetTransaction)
+				transactions.POST("/:id/reverse", transactionHandler.Reverse)
+			}
+
+			// Financial report routes
+			reports := protected.Group("/reports")
+			{
+				reports.GET("/trial-balance", reportHandler.TrialBalance)
+				reports.GET("/income-statement", reportHandler.IncomeStatement)
 			}
 		}
 	}
 
 	return router
+}
+
+// serveIndex writes the embedded application shell.
+func serveIndex(c *gin.Context, files fs.FS) {
+	content, err := fs.ReadFile(files, "index.html")
+	if err != nil {
+		c.String(http.StatusInternalServerError, "frontend is not available")
+		return
+	}
+
+	c.Header("Cache-Control", "no-cache")
+	c.Data(http.StatusOK, "text/html; charset=utf-8", content)
 }

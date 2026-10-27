@@ -1,0 +1,54 @@
+// Package database manages the application's database connection.
+package database
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+// DB is the shared database handle used across the application.
+// It is set by Connect and must not be used before Connect succeeds.
+var DB *gorm.DB
+
+// Connect opens the SQLite database and stores the handle in DB.
+// The file path is read from DB_PATH and defaults to goledger.db.
+func Connect() error {
+	path := os.Getenv("DB_PATH")
+	if path == "" {
+		path = "goledger.db"
+	}
+
+	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Warn),
+	})
+	if err != nil {
+		return fmt.Errorf("open database %q: %w", path, err)
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		return fmt.Errorf("get underlying sql database: %w", err)
+	}
+
+	// SQLite allows only one writer at a time, so keep a single connection.
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
+	sqlDB.SetConnMaxLifetime(time.Hour)
+
+	DB = db
+	return nil
+}
+
+// Migrate applies GORM schema migrations for the given models.
+func Migrate(models ...interface{}) error {
+	if DB == nil {
+		return errors.New("database is not connected")
+	}
+	return DB.AutoMigrate(models...)
+}

@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -50,25 +51,30 @@ func AuthRequired(authService *services.AuthService) gin.HandlerFunc {
 		// 4. Store the user ID in the request context
 		// This allows downstream handlers to know which user is making the request
 		c.Set("user_id", userID)
-		
+
 		// 5. Continue to the next handler
 		c.Next()
 	}
 }
 
-// CORSMiddleware handles Cross-Origin Resource Sharing
-// This allows web applications from different domains to access the API
+// CORSMiddleware handles Cross-Origin Resource Sharing for browser clients.
+//
+// The single-page app is served from the same origin, so no CORS headers are
+// sent unless CORS_ORIGIN names an allowed origin explicitly.
 func CORSMiddleware() gin.HandlerFunc {
+	allowedOrigin := strings.TrimSpace(os.Getenv("CORS_ORIGIN"))
+
 	return func(c *gin.Context) {
-		// Allow all origins (for development)
-		// In production, you should restrict this to specific domains
-		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With")
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE, PATCH")
+		if allowedOrigin != "" {
+			c.Writer.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
+			c.Writer.Header().Set("Vary", "Origin")
+			c.Writer.Header().Set("Access-Control-Allow-Headers",
+				"Content-Type, Accept, Authorization, X-Requested-With")
+			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		}
 
 		// Handle preflight requests (OPTIONS method)
-		if c.Request.Method == "OPTIONS" {
+		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)
 			return
 		}
