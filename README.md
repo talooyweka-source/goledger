@@ -38,6 +38,9 @@ cp .env.example .env          # then set JWT_SECRET to a long random string
 go run ./cmd/server
 ```
 
+`go run .` from the repository root starts the same application: both
+entrypoints call `internal/app`, which holds the only copy of the boot logic.
+
 Open <http://localhost:8080>, create an account, add a couple of ledger accounts
 (for example *Cash* as an Asset and *Sales* as Revenue), then post a balanced
 transaction.
@@ -48,9 +51,6 @@ Build a standalone binary instead:
 go build -o goledger ./cmd/server
 JWT_SECRET="$(openssl rand -hex 32)" ./goledger
 ```
-
-> The `main.go` at the repository root is an early demo program. The application
-> entrypoint is `cmd/server/main.go`.
 
 ## Configuration
 

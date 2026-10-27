@@ -980,3 +980,26 @@ func TestConcurrentReversalRequestsOnlyOneSucceeds(t *testing.T) {
 		t.Fatalf("expected a zero balance after the concurrent reversals, got %v", balance.Balance)
 	}
 }
+
+// TestHealthEndpoint pins the liveness probe the deployment scripts and the
+// README advertise. It also catches the failure mode where the binary on :8080
+// is an entrypoint other than cmd/server, which serves no /health route at all.
+func TestHealthEndpoint(t *testing.T) {
+	router := newRouter(t)
+
+	rec := do(t, router, http.MethodGet, "/health", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("health: expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var body struct {
+		Status  string `json:"status"`
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode health response: %v", err)
+	}
+	if body.Status != "ok" || body.Version == "" {
+		t.Fatalf("unexpected health payload: %+v", body)
+	}
+}

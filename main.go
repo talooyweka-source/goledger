@@ -1,33 +1,11 @@
 package main
 
-import (
-	"encoding/json"
-	"fmt"
-	"net/http"
-)
+import "github.com/talooyweka-source/goledger/internal/app"
 
-type Account struct {
-	ID   int    `json:"id"`
-	Name string `json:"name"`
-	Type string `json:"type"`
-}
-
+// This wrapper exists only so `go run .` from the repository root starts the
+// real application. It contains no logic of its own: an earlier scaffold here
+// served a demo API on :8080 without the health check or the real routes, which
+// made a running server look broken. All boot behaviour lives in internal/app.
 func main() {
-	chartOfAccounts := []Account{
-		{ID: 1000, Name: "Cash", Type: "Asset"},
-		{ID: 2000, Name: "Accounts Payable", Type: "Liability"},
-		{ID: 4000, Name: "Sales Revenue", Type: "Revenue"},
-	}
-
-	http.HandleFunc("/api/accounts", func(w http.ResponseWriter, r *http.Request) {
-
-		w.Header().Set("Content-Type", "application/json")
-
-		json.NewEncoder(w).Encode(chartOfAccounts)
-	})
-
-	http.Handle("/", http.FileServer(http.Dir("static")))
-
-	fmt.Println("GoLedger Backend is running on http://localhost:8080")
-	http.ListenAndServe(":8080", nil)
+	app.Run()
 }
