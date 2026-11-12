@@ -45,6 +45,26 @@ func Connect() error {
 	return nil
 }
 
+// Close releases the underlying connection pool. It is safe to call when no
+// connection is open, and leaves DB nil so a later Connect can be used again.
+func Close() error {
+	if DB == nil {
+		return nil
+	}
+
+	sqlDB, err := DB.DB()
+	if err != nil {
+		return fmt.Errorf("get underlying sql database: %w", err)
+	}
+
+	if err := sqlDB.Close(); err != nil {
+		return fmt.Errorf("close database: %w", err)
+	}
+
+	DB = nil
+	return nil
+}
+
 // Migrate applies GORM schema migrations for the given models.
 func Migrate(models ...interface{}) error {
 	if DB == nil {
