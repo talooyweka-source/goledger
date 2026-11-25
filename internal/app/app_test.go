@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/talooyweka-source/goledger/internal/models"
 	"github.com/talooyweka-source/goledger/pkg/database"
 )
 
@@ -101,6 +102,21 @@ func TestRunServesHealthAndShutsDownCleanly(t *testing.T) {
 			t.Fatalf("server did not become healthy on %s: %v", url, reqErr)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	// Verify that application startup created every required model table.
+	expectedTables := []interface{}{
+		&models.User{},
+		&models.Business{},
+		&models.BusinessMembership{},
+		&models.Account{},
+		&models.Transaction{},
+		&models.Entry{},
+	}
+
+	for _, model := range expectedTables {
+		if !database.DB.Migrator().HasTable(model) {
+			t.Errorf("expected migration to create table for %T", model)
+		}
 	}
 
 	cancel()

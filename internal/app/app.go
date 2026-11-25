@@ -115,6 +115,8 @@ func run(ctx context.Context) (runErr error) {
 	// Apply database schema migrations.
 	if err := database.Migrate(
 		&models.User{},
+		&models.Business{},
+		&models.BusinessMembership{},
 		&models.Account{},
 		&models.Transaction{},
 		&models.Entry{},

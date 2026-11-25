@@ -18,8 +18,10 @@ func NewDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
 	db, err := gorm.Open(
-		sqlite.Open(filepath.Join(t.TempDir(), "test.db")),
-		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)},
+		sqlite.Open(filepath.Join(t.TempDir(), "test.db")+"?_foreign_keys=on"),
+		&gorm.Config{
+			Logger: logger.Default.LogMode(logger.Silent),
+		},
 	)
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
@@ -34,9 +36,20 @@ func NewDB(t *testing.T) *gorm.DB {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	sqlDB.SetMaxIdleConns(1)
+	var foreignKeys int
+
+	if err := db.Raw("PRAGMA foreign_keys").Scan(&foreignKeys).Error; err != nil {
+		t.Fatalf("check SQLite foreign key enforcement: %v", err)
+	}
+
+	if foreignKeys != 1 {
+		t.Fatalf("expected SQLite foreign key enforcement to be enabled, got %d", foreignKeys)
+	}
 
 	if err := db.AutoMigrate(
 		&models.User{},
+		&models.Business{},
+		&models.BusinessMembership{},
 		&models.Account{},
 		&models.Transaction{},
 		&models.Entry{},

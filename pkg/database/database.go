@@ -24,7 +24,7 @@ func Connect() error {
 		path = "goledger.db"
 	}
 
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(path+"?_foreign_keys=on"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Warn),
 	})
 	if err != nil {
@@ -40,6 +40,18 @@ func Connect() error {
 	sqlDB.SetMaxOpenConns(1)
 	sqlDB.SetMaxIdleConns(1)
 	sqlDB.SetConnMaxLifetime(time.Hour)
+
+	var foreignKeys int
+
+	if err := db.Raw("PRAGMA foreign_keys").Scan(&foreignKeys).Error; err != nil {
+		sqlDB.Close()
+		return fmt.Errorf("check SQLite foreign key enforcement: %w", err)
+	}
+
+	if foreignKeys != 1 {
+		sqlDB.Close()
+		return errors.New("SQLite foreign key enforcement is disabled")
+	}
 
 	DB = db
 	return nil
