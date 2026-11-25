@@ -118,3 +118,71 @@ func TestRunServesHealthAndShutsDownCleanly(t *testing.T) {
 		t.Fatal("expected the database connection to be closed on shutdown")
 	}
 }
+func TestTrustedProxiesFromEnv(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    []string
+		wantErr bool
+	}{
+		{
+			name:  "empty configuration",
+			value: "",
+			want:  nil,
+		},
+		{
+			name:  "whitespace configuration",
+			value: "   ",
+			want:  nil,
+		},
+		{
+			name:  "single proxy IP",
+			value: "127.0.0.1",
+			want:  []string{"127.0.0.1"},
+		},
+		{
+			name:  "multiple proxies with whitespace",
+			value: "127.0.0.1, 10.0.0.0/8",
+			want:  []string{"127.0.0.1", "10.0.0.0/8"},
+		},
+		{
+			name:    "trailing comma",
+			value:   "127.0.0.1,",
+			wantErr: true,
+		},
+		{
+			name:    "empty middle entry",
+			value:   "127.0.0.1,,10.0.0.1",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("TRUSTED_PROXIES", tt.value)
+
+			got, err := trustedProxiesFromEnv()
+
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if len(got) != len(tt.want) {
+				t.Fatalf("expected %v, got %v", tt.want, got)
+			}
+
+			for i := range tt.want {
+				if got[i] != tt.want[i] {
+					t.Fatalf("expected %v, got %v", tt.want, got)
+				}
+			}
+		})
+	}
+}

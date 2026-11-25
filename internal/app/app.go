@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,6 +32,33 @@ const (
 	// shutdownTimeout bounds how long active requests may take to finish.
 	shutdownTimeout = 10 * time.Second
 )
+
+// trustedProxiesFromEnv reads the explicitly trusted proxy addresses.
+// An empty setting means that no proxies are trusted.
+func trustedProxiesFromEnv() ([]string, error) {
+	value := os.Getenv("TRUSTED_PROXIES")
+
+	if strings.TrimSpace(value) == "" {
+		return nil, nil
+	}
+
+	parts := strings.Split(value, ",")
+	proxies := make([]string, 0, len(parts))
+
+	for _, part := range parts {
+		proxy := strings.TrimSpace(part)
+
+		if proxy == "" {
+			return nil, errors.New(
+				"TRUSTED_PROXIES contains an empty address",
+			)
+		}
+
+		proxies = append(proxies, proxy)
+	}
+
+	return proxies, nil
+}
 
 // Run boots the application and blocks until it receives SIGINT or SIGTERM.
 // It returns an error when startup fails or shutdown cannot complete cleanly,
@@ -63,6 +91,12 @@ func run(ctx context.Context) (runErr error) {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	// Read trusted reverse proxy configuration before connecting to the database.
+	trustedProxies, err := trustedProxiesFromEnv()
+	if err != nil {
+		return fmt.Errorf("read trusted proxies: %w", err)
+	}
+
 	// Establish a database connection.
 	if err := database.Connect(); err != nil {
 		return fmt.Errorf("connect to database: %w", err)
@@ -89,7 +123,10 @@ func run(ctx context.Context) (runErr error) {
 	}
 
 	// Register HTTP routes and middleware.
-	router := routes.SetupRouter(database.DB)
+	router, err := routes.SetupRouter(database.DB, trustedProxies)
+	if err != nil {
+		return fmt.Errorf("setup HTTP router: %w", err)
+	}
 
 	port := os.Getenv("SERVER_PORT")
 	if port == "" {

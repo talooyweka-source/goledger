@@ -1,24 +1,52 @@
 package routes
 
 import (
+	"fmt"
 	"io/fs"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
 	"github.com/talooyweka-source/goledger/internal/api/handlers"
 	"github.com/talooyweka-source/goledger/internal/api/middleware"
+	"github.com/talooyweka-source/goledger/internal/security"
 	"github.com/talooyweka-source/goledger/internal/services"
 	"github.com/talooyweka-source/goledger/web"
 )
 
 // SetupRouter configures all routes for the application
 // This is the main routing configuration function
-func SetupRouter(db *gorm.DB) *gin.Engine {
-	// Create a new Gin router with default middleware (logger, recovery)
+func SetupRouter(db *gorm.DB, trustedProxies []string) (*gin.Engine, error) {
+	loginLimiter, err := security.NewLimiter(
+		20,
+		time.Minute,
+		100_000,
+		nil,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create login rate limiter: %w", err)
+	}
+
+	registerLimiter, err := security.NewLimiter(
+		5,
+		time.Hour,
+		100_000,
+		nil,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create registration rate limiter: %w", err)
+	}
+
+	// Create a new Gin router with default middleware.
 	router := gin.Default()
+
+	// Trust only explicitly configured reverse proxies.
+	if err := router.SetTrustedProxies(trustedProxies); err != nil {
+		return nil, fmt.Errorf("configure trusted proxies: %w", err)
+	}
 
 	// Add CORS and browser hardening middleware globally
 	router.Use(middleware.CORSMiddleware())
@@ -81,8 +109,15 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 		// These are accessible without a JWT token
 		auth := api.Group("/auth")
 		{
-			auth.POST("/register", authHandler.Register)
-			auth.POST("/login", authHandler.Login)
+			auth.POST("/register",
+				middleware.RateLimit(registerLimiter),
+				authHandler.Register,
+			)
+
+			auth.POST("/login",
+				middleware.RateLimit(loginLimiter),
+				authHandler.Login,
+			)
 		}
 
 		// Protected routes (authentication required)
@@ -119,7 +154,7 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 		}
 	}
 
-	return router
+	return router, nil
 }
 
 // serveIndex writes the embedded application shell.

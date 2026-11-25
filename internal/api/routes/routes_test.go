@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -97,7 +98,12 @@ func newRouter(t *testing.T) *gin.Engine {
 	t.Setenv("JWT_SECRET", "test-secret")
 	gin.SetMode(gin.TestMode)
 
-	return routes.SetupRouter(testutil.NewDB(t))
+	router, err := routes.SetupRouter(testutil.NewDB(t), nil)
+	if err != nil {
+		t.Fatalf("setup router: %v", err)
+	}
+
+	return router
 }
 
 // do issues an HTTP request against the router and returns the recorder.
@@ -1001,5 +1007,95 @@ func TestHealthEndpoint(t *testing.T) {
 	}
 	if body.Status != "ok" || body.Version == "" {
 		t.Fatalf("unexpected health payload: %+v", body)
+	}
+}
+func TestSetupRouterAcceptsValidTrustedProxies(t *testing.T) {
+	t.Setenv("JWT_SECRET", "test-secret")
+	gin.SetMode(gin.TestMode)
+
+	trustedProxies := []string{
+		"127.0.0.1",
+		"10.0.0.0/8",
+	}
+
+	_, err := routes.SetupRouter(testutil.NewDB(t), trustedProxies)
+	if err != nil {
+		t.Fatalf("expected valid trusted proxies to be accepted, got: %v", err)
+	}
+}
+
+func TestSetupRouterRejectsInvalidTrustedProxy(t *testing.T) {
+	t.Setenv("JWT_SECRET", "test-secret")
+	gin.SetMode(gin.TestMode)
+
+	trustedProxies := []string{
+		"not-an-ip-address",
+	}
+
+	_, err := routes.SetupRouter(testutil.NewDB(t), trustedProxies)
+	if err == nil {
+		t.Fatal("expected invalid trusted proxy configuration to return an error")
+	}
+}
+func TestRegisterRateLimitCannotBeBypassedWithForwardedIP(t *testing.T) {
+	router := newRouter(t)
+
+	for i := 1; i <= 6; i++ {
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/api/v1/auth/register",
+			strings.NewReader("{}"),
+		)
+
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", "203.0.113."+strconv.Itoa(i))
+
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, req)
+
+		if i <= 5 && recorder.Code == http.StatusTooManyRequests {
+			t.Fatalf("request %d was unexpectedly rate limited", i)
+		}
+
+		if i == 6 {
+			if recorder.Code != http.StatusTooManyRequests {
+				t.Fatalf("expected request 6 to receive HTTP 429, got %d", recorder.Code)
+			}
+
+			if recorder.Header().Get("Retry-After") == "" {
+				t.Fatal("expected Retry-After header on rate-limited request")
+			}
+		}
+	}
+}
+func TestRegisterAndLoginRateLimitsAreIndependent(t *testing.T) {
+	router := newRouter(t)
+
+	// Exhaust the registration limit.
+	for i := 1; i <= 6; i++ {
+		rec := do(t, router, http.MethodPost, "/api/v1/auth/register", "", map[string]string{
+			"name":     "Test User",
+			"email":    "user" + strconv.Itoa(i) + "@example.com",
+			"password": "secret123",
+		})
+
+		if i <= 5 && rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("registration request %d was unexpectedly rate limited", i)
+		}
+
+		if i == 6 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("expected registration request 6 to receive HTTP 429, got %d", rec.Code)
+		}
+	}
+
+	// Login should still have its own independent allowance.
+	login := do(t, router, http.MethodPost, "/api/v1/auth/login", "", map[string]string{
+		"email":    "missing@example.com",
+		"password": "wrong-password",
+	})
+
+	if login.Code != http.StatusUnauthorized {
+		t.Fatalf("expected login to reach authentication and return HTTP 401, got %d: %s",
+			login.Code, login.Body.String())
 	}
 }
